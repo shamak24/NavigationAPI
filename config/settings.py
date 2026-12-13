@@ -24,12 +24,12 @@ load_dotenv(BASE_DIR / '.env')
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-dev-only-change-me')
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or 'django-insecure-dev-only-change-me'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
+DEBUG = (os.environ.get('DJANGO_DEBUG') or '1') == '1'
 
-ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+ALLOWED_HOSTS = (os.environ.get('DJANGO_ALLOWED_HOSTS') or 'localhost,127.0.0.1').split(',')
 
 
 # Application definition
@@ -134,14 +134,32 @@ MAILERS = {
 
 # --- Fuel route planner ---
 ORS_API_KEY = os.environ.get('ORS_API_KEY', '')
+# driving-car or driving-hgv (heavy goods vehicle).
+ORS_PROFILE = os.environ.get('ORS_PROFILE') or 'driving-car'
 VEHICLE_RANGE_MILES = 500
 VEHICLE_MPG = 10
 # How far off the route (miles) a station may be and still count as "on route".
 STATION_CORRIDOR_MILES = 10
+# A fuel stop must save at least this much, or its fuel is bought at a
+# neighbouring stop instead (avoids stopping to buy half a gallon).
+MIN_STOP_SAVING_DOLLARS = 5.0
 
 CACHES = {
     'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        # File-based so cached geocodes/routes survive restarts and are shared
+        # by all server worker processes.
+        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+        'LOCATION': BASE_DIR / '.cache',
         'TIMEOUT': 60 * 60 * 24,
+        'OPTIONS': {'MAX_ENTRIES': 5000},
     }
+}
+
+REST_FRAMEWORK = {
+    # JSON for API clients; the browsable API stays available in a browser.
+    'DEFAULT_RENDERER_CLASSES': [
+        'rest_framework.renderers.JSONRenderer',
+        'rest_framework.renderers.BrowsableAPIRenderer',
+    ],
+    'UNAUTHENTICATED_USER': None,
 }

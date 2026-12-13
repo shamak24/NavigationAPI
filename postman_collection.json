@@ -1,0 +1,329 @@
+{
+  "info": {
+    "name": "Fuel Route Planner",
+    "description": "Cheapest fuel stops between two US locations (500 mi range, 10 MPG). Start the server with `python manage.py runserver`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Chicago → Houston (place names)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('has fuel cost and stops', () => { pm.expect(d.total_fuel_cost).to.be.a('number'); pm.expect(d.fuel_stops).to.be.an('array'); });",
+              "console.log(`${d.distance_miles} mi, ${d.fuel_stops.length} stops, $${d.total_fuel_cost}, ${d.meta.routing_api_calls} routing calls, ${d.meta.elapsed_ms} ms`);",
+              "console.log('Map:', d.map_url);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Houston, TX\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/route/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        },
+        "description": "Typical request: two geocodes + one route the first time (3 calls), 0 calls when repeated."
+      }
+    },
+    {
+      "name": "2. Los Angeles → New York (coast to coast)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('has fuel cost and stops', () => { pm.expect(d.total_fuel_cost).to.be.a('number'); pm.expect(d.fuel_stops).to.be.an('array'); });",
+              "console.log(`${d.distance_miles} mi, ${d.fuel_stops.length} stops, $${d.total_fuel_cost}, ${d.meta.routing_api_calls} routing calls, ${d.meta.elapsed_ms} ms`);",
+              "console.log('Map:', d.map_url);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Los Angeles, CA\",\n  \"finish\": \"New York, NY\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/route/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        },
+        "description": "About 2,800 miles, several fuel stops."
+      }
+    },
+    {
+      "name": "3. GET with query parameters",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/route/?start=Denver, CO&finish=Minneapolis, MN",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ],
+          "query": [
+            {
+              "key": "start",
+              "value": "Denver, CO"
+            },
+            {
+              "key": "finish",
+              "value": "Minneapolis, MN"
+            }
+          ]
+        },
+        "description": "Same endpoint via GET, handy in a browser."
+      }
+    },
+    {
+      "name": "4. Coordinates in, no geometry (1 routing call)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('has fuel cost and stops', () => { pm.expect(d.total_fuel_cost).to.be.a('number'); pm.expect(d.fuel_stops).to.be.an('array'); });",
+              "console.log(`${d.distance_miles} mi, ${d.fuel_stops.length} stops, $${d.total_fuel_cost}, ${d.meta.routing_api_calls} routing calls, ${d.meta.elapsed_ms} ms`);",
+              "console.log('Map:', d.map_url);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": {\n    \"lat\": 32.7767,\n    \"lng\": -96.797\n  },\n  \"finish\": \"33.749,-84.388\",\n  \"geometry\": \"none\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/route/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        },
+        "description": "Dallas → Atlanta as coordinates: no geocoding, so a single routing call. geometry=none omits the route line."
+      }
+    },
+    {
+      "name": "5. Short trip, no fuel needed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "const d = pm.response.json();",
+              "pm.test('has fuel cost and stops', () => { pm.expect(d.total_fuel_cost).to.be.a('number'); pm.expect(d.fuel_stops).to.be.an('array'); });",
+              "console.log(`${d.distance_miles} mi, ${d.fuel_stops.length} stops, $${d.total_fuel_cost}, ${d.meta.routing_api_calls} routing calls, ${d.meta.elapsed_ms} ms`);",
+              "console.log('Map:', d.map_url);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Milwaukee, WI\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/route/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        },
+        "description": "Under 500 miles: the starting full tank covers it."
+      }
+    },
+    {
+      "name": "6. Error: outside the USA",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Toronto, ON\",\n  \"finish\": \"Chicago, IL\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/route/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        },
+        "description": "Rejected before any routing call."
+      }
+    },
+    {
+      "name": "7. Error: missing field",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/route/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "route",
+            ""
+          ]
+        },
+        "description": "Validation error."
+      }
+    }
+  ]
+}

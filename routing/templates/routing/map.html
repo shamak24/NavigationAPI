@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if result %}{{ result.start.label }} → {{ result.finish.label }} · {% endif %}Fuel Route Planner</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #667085;
+    --line: #e4e7ec; --accent: #2563eb; --fuel: #ea580c; --ok: #15803d; --err: #b42318;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
+  .app { display: grid; grid-template-columns: 380px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 20px; }
+  #map { height: 100%; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
+  form { display: grid; gap: 8px; margin-bottom: 18px; }
+  label { font-size: 12px; font-weight: 600; color: var(--muted); }
+  input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  button { padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  .error { background: #fef3f2; color: var(--err); border: 1px solid #fecdca; padding: 10px 12px; border-radius: 8px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .stat .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat.total { grid-column: 1 / -1; background: #fff7ed; border-color: #fed7aa; }
+  .stat.total .v { color: var(--fuel); font-size: 26px; }
+  .route-ends { margin-bottom: 14px; font-size: 13px; }
+  .route-ends div { display: flex; gap: 8px; align-items: baseline; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
+  ol.stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  ol.stops li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; cursor: pointer; }
+  ol.stops li:hover { border-color: var(--fuel); }
+  .num { width: 26px; height: 26px; border-radius: 50%; background: var(--fuel); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 13px; }
+  .name { font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .cost { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .cost .meta { font-weight: 400; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 16px; }
+  .pin { background: var(--fuel); color: #fff; border: 2px solid #fff; border-radius: 50%; width: 26px; height: 26px; display: grid; place-items: center; font-weight: 700; font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  @media (max-width: 800px) { .app { grid-template-columns: 1fr; grid-template-rows: auto 60vh; height: auto; } #map { height: 60vh; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <h1>Fuel Route Planner</h1>
+    <p class="sub">Cheapest fuel stops for a 500-mile-range, 10 MPG vehicle.</p>
+
+    <form method="get" action="{% url 'route-map' %}">
+      <div><label for="start">Start</label>
+        <input id="start" name="start" value="{{ start }}" placeholder="Chicago, IL" required></div>
+      <div><label for="finish">Finish</label>
+        <input id="finish" name="finish" value="{{ finish }}" placeholder="Houston, TX" required></div>
+      <button type="submit">Plan route</button>
+    </form>
+
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+    {% if result %}
+      <div class="route-ends">
+        <div><span class="dot" style="background:var(--ok)"></span><span>{{ result.start.label }}</span></div>
+        <div><span class="dot" style="background:var(--text)"></span><span>{{ result.finish.label }}</span></div>
+      </div>
+      <div class="stats">
+        <div class="stat total"><div class="v">${{ result.total_fuel_cost|floatformat:2 }}</div><div class="k">Total fuel cost</div></div>
+        <div class="stat"><div class="v">{{ result.distance_miles|floatformat:0 }} mi</div><div class="k">Distance · ~{{ result.duration_hours }} h</div></div>
+        <div class="stat"><div class="v">{{ result.total_gallons_purchased|floatformat:1 }} gal</div><div class="k">Bought on {{ result.fuel_stops|length }} stop{{ result.fuel_stops|length|pluralize }}</div></div>
+      </div>
+
+      <h2>Fuel stops</h2>
+      {% if result.fuel_stops %}
+      <ol class="stops">
+        {% for s in result.fuel_stops %}
+        <li data-stop="{{ forloop.counter0 }}">
+          <span class="num">{{ s.stop }}</span>
+          <div>
+            <div class="name">{{ s.name }}</div>
+            <div class="meta">{{ s.city }}, {{ s.state }} · mile {{ s.mile_marker|floatformat:0 }}</div>
+            <div class="meta">{{ s.address }}</div>
+          </div>
+          <div class="cost">${{ s.cost|floatformat:2 }}
+            <div class="meta">{{ s.gallons|floatformat:1 }} gal @ ${{ s.price_per_gallon|floatformat:3 }}</div></div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+        <p class="meta">No fuel needed: the trip fits in one full tank.</p>
+      {% endif %}
+      <p class="note">Starts with a full tank ({{ result.vehicle.tank_gallons|floatformat:0 }} gal); the total counts fuel bought along the way. {{ result.stations_considered }} stations within reach of the route were considered.</p>
+    {% endif %}
+  </aside>
+  <div id="map"></div>
+</div>
+
+{{ result|json_script:"trip" }}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const trip = JSON.parse(document.getElementById("trip").textContent);
+  const map = L.map("map", { zoomControl: true }).setView([39.5, -98.35], 4);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
+
+  if (trip) {
+    const line = trip.route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+    const routeLayer = L.polyline(line, { color: "#2563eb", weight: 5, opacity: 0.85 }).addTo(map);
+    map.fitBounds(routeLayer.getBounds(), { padding: [30, 30] });
+
+    const end = (p, color, title) => L.circleMarker([p.lat, p.lng], {
+      radius: 8, color: "#fff", weight: 2, fillColor: color, fillOpacity: 1,
+    }).bindPopup(`<b>${title}</b><br>${p.label}`).addTo(map);
+    end(trip.start, "#15803d", "Start");
+    end(trip.finish, "#1d2330", "Finish");
+
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const markers = trip.fuel_stops.map((s) =>
+      L.marker([s.lat, s.lng], {
+        icon: L.divIcon({ className: "", html: `<div class="pin">${s.stop}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }),
+        zIndexOffset: 1000,
+      }).bindPopup(
+        `<b>${s.stop}. ${esc(s.name)}</b><br>${esc(s.city)}, ${esc(s.state)} · mile ${Math.round(s.mile_marker)}<br>` +
+        `${s.gallons.toFixed(1)} gal @ $${s.price_per_gallon.toFixed(3)} = <b>$${s.cost.toFixed(2)}</b>`
+      ).addTo(map)
+    );
+    document.querySelectorAll("ol.stops li").forEach((li) =>
+      li.addEventListener("click", () => {
+        const m = markers[+li.dataset.stop];
+        map.setView(m.getLatLng(), 10);
+        m.openPopup();
+      })
+    );
+  }
+</script>
+</body>
+</html>
