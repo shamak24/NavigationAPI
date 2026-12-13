@@ -1,7 +1,9 @@
 from decimal import Decimal
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import TestCase, override_settings
+from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.test import APIClient
 
 from routing.models import Station
@@ -46,6 +48,7 @@ class RouteApiTests(TestCase):
             )
         get_index.cache_clear()
         self.addCleanup(get_index.cache_clear)
+        cache.clear()  # throttle counters live in the cache
         self.api = APIClient()
 
     def test_post_returns_stops_cost_route_and_map_url(self):
@@ -108,7 +111,42 @@ class RouteApiTests(TestCase):
     def test_map_page_shows_errors_and_empty_form(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         resp = self.client.get("/map/", {"start": "Nowhere", "finish": "B"})
-        self.assertContains(resp, "Could not find")
+        self.assertContains(resp, "Could not find", status_code=404)
+
+
+    def test_api_rate_limit_returns_429_with_retry_after(self):
+        with mock.patch.object(SimpleRateThrottle, "THROTTLE_RATES",
+                               {"route": "2/hour", "route_global": "100/day"}):
+            body = {"start": "A", "finish": "B", "geometry": "none"}
+            codes = [self.api.post("/api/route/", body, format="json").status_code for _ in range(3)]
+            resp = self.api.post("/api/route/", body, format="json")
+        self.assertEqual(codes, [200, 200, 429])
+        self.assertIn("Too many route requests", resp.json()["error"])
+        self.assertIn("Retry-After", resp.headers)
+
+    def test_global_limit_applies_across_clients(self):
+        with mock.patch.object(SimpleRateThrottle, "THROTTLE_RATES",
+                               {"route": "100/hour", "route_global": "1/day"}):
+            body = {"start": "A", "finish": "B", "geometry": "none"}
+            first = self.api.post("/api/route/", body, format="json", REMOTE_ADDR="10.0.0.1")
+            second = self.api.post("/api/route/", body, format="json", REMOTE_ADDR="10.0.0.2")
+        self.assertEqual((first.status_code, second.status_code), (200, 429))
+
+    def test_map_page_is_rate_limited_too(self):
+        with mock.patch.object(SimpleRateThrottle, "THROTTLE_RATES",
+                               {"route": "1/hour", "route_global": "100/day"}):
+            self.client.get("/map/", {"start": "A", "finish": "B"})
+            resp = self.client.get("/map/", {"start": "A", "finish": "B"})
+            empty_form = self.client.get("/")  # no route requested: never limited
+        self.assertEqual(resp.status_code, 429)
+        self.assertContains(resp, "Too many route requests", status_code=429)
+        self.assertEqual(empty_form.status_code, 200)
+
+    def test_healthz(self):
+        resp = self.client.get("/healthz/")
+        self.assertEqual(resp.json(), {"status": "ok", "stations": 4})
+        Station.objects.all().delete()
+        self.assertEqual(self.client.get("/healthz/").status_code, 503)
 
 
 class SimplifyTests(TestCase):

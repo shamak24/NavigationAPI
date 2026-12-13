@@ -17,7 +17,8 @@ cost. The vehicle has a 500-mile range and gets 10 MPG.
 python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env            # then set ORS_API_KEY (free: openrouteservice.org/dev/#/signup)
+copy .env.example .env            # then set ORS_API_KEY (free: openrouteservice.org/dev/#/signup);
+                                  # keep DJANGO_DEBUG=1 for local development
 python manage.py migrate
 python manage.py load_stations    # ~4 s, offline
 python manage.py runserver
@@ -28,7 +29,7 @@ Then:
 - **API:** `POST http://localhost:8000/api/route/`
 - **Map:** http://localhost:8000/ (form) or the `map_url` returned by the API
 - **CLI:** `python manage.py plan_route "Chicago, IL" "Houston, TX"`
-- **Tests:** `python manage.py test routing` (43 tests, no network needed)
+- **Tests:** `python manage.py test routing` (47 tests, no network needed)
 
 ## API
 
@@ -98,6 +99,7 @@ Every error response is JSON: `{"error": "..."}`, or `{"errors": {...}}` for inv
 | 400 | Missing or invalid input, or a location outside the USA (`"Toronto, ON"`) |
 | 404 | Place not found |
 | 422 | No drivable route, or a gap between stations longer than 500 miles |
+| 429 | Rate limit reached (see `Retry-After`) |
 | 502 / 503 | Routing service unreachable, rate-limited or misconfigured |
 
 ## How it works
@@ -165,6 +167,28 @@ start, finish ──► resolve (geocode, cached) ──► directions (1 call, 
 | `STATION_CORRIDOR_MILES` | 10 | Maximum distance a station can be off the route |
 | `MIN_STOP_SAVING_DOLLARS` | 5.0 | A stop saving less than this is merged into a neighbouring stop |
 
+**What production mode does** (whenever `DJANGO_DEBUG` isn't `1`):
+- The app refuses to start without `DJANGO_SECRET_KEY`, and debug pages are off.
+- HTTPS is enforced: HTTP redirects to HTTPS, and HSTS and secure cookies are
+  on. Render's TLS proxy is trusted through `X-Forwarded-Proto`.
+- The Render hostname is added to `ALLOWED_HOSTS` automatically. Add a custom
+  domain with `DJANGO_ALLOWED_HOSTS`.
+- Static files (admin and browsable-API CSS) are served by whitenoise.
+- Route planning is rate-limited to protect the routing quota: **60 requests
+  per hour per client** and **1,000 per day overall**. Change these with
+  `ROUTE_RATE_PER_CLIENT` / `ROUTE_RATE_GLOBAL`, e.g. `100/hour`. Over the
+  limit, the API returns 429 with `Retry-After`.
+
+**Free plan notes**
+- The service sleeps after about 15 minutes without traffic. The first request
+  after that takes about a minute while it wakes up.
+- The disk isn't persistent, so the route cache is cleared on every deploy or
+  restart. Station data is rebuilt at every build, so nothing is lost. For a
+  cache that survives restarts, or several instances, use Redis (Render Key
+  Value) in `CACHES`.
+- The free plan has 512 MB of memory. `--preload` loads the app once and
+  shares it between the 2 gunicorn workers, which keeps memory within that.
+
 ## Project layout
 
 ```
@@ -177,10 +201,12 @@ routing/
   planner.py                 Route geometry -> costed fuel stops
   ors.py                     OpenRouteService client (geocoding and directions, cached)
   services.py                plan_trip(): shared by the API, map page and CLI
-  views.py, serializers.py   REST endpoint and map page
+  views.py, serializers.py   REST endpoint, map page, /healthz/
+  throttles.py               Per-client and global rate limits
   templates/routing/map.html Leaflet map page (Esri street tiles, no API key)
   management/commands/       load_stations, plan_route
   tests/                     Optimizer (incl. brute-force check), planner, ORS client, API
 data/                        Fuel price CSV, Census Gazetteer files, geocode overrides
 postman_collection.json      Ready-made requests for the demo
+render.yaml, build.sh        Render Blueprint and build step
 ```

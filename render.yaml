@@ -1,0 +1,22 @@
+# Render Blueprint: New > Blueprint, pick this repo, then enter ORS_API_KEY.
+services:
+  - type: web
+    name: fuel-route-planner
+    runtime: python
+    plan: free
+    buildCommand: bash build.sh
+    # --preload loads Django (and numpy/scipy) once and forks workers from it,
+    # which keeps memory inside the free plan's 512 MB.
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --preload --timeout 60
+    healthCheckPath: /healthz/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.1
+      - key: WEB_CONCURRENCY
+        value: 2
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: ORS_API_KEY
+        sync: false   # secret: Render asks for it when the Blueprint is created
+      - key: DJANGO_DEBUG
+        value: "0"

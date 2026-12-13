@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -24,12 +25,26 @@ load_dotenv(BASE_DIR / '.env')
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or 'django-insecure-dev-only-change-me'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = (os.environ.get('DJANGO_DEBUG') or '1') == '1'
+# Off unless explicitly turned on (DJANGO_DEBUG=1 in a local .env).
+DEBUG = os.environ.get('DJANGO_DEBUG') == '1'
 
-ALLOWED_HOSTS = (os.environ.get('DJANGO_ALLOWED_HOSTS') or 'localhost,127.0.0.1').split(',')
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured('Set DJANGO_SECRET_KEY (required when DEBUG is off).')
+    SECRET_KEY = 'django-insecure-dev-only-change-me'
+
+ALLOWED_HOSTS = [
+    h.strip() for h in (os.environ.get('DJANGO_ALLOWED_HOSTS') or 'localhost,127.0.0.1').split(',')
+    if h.strip()
+]
+# Render sets this to the service's own hostname (e.g. fuel-route.onrender.com).
+RENDER_EXTERNAL_HOSTNAME = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
+if RENDER_EXTERNAL_HOSTNAME:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+CSRF_TRUSTED_ORIGINS = [f'https://{h}' for h in ALLOWED_HOSTS if h not in ('localhost', '127.0.0.1')]
 
 
 # Application definition
@@ -47,6 +62,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Serves collected static files (admin / browsable API CSS) under gunicorn.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -121,6 +138,11 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 
 # Email
@@ -128,7 +150,8 @@ STATIC_URL = 'static/'
 
 MAILERS = {
     'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        # The app sends no email.
+        'BACKEND': 'django.core.mail.backends.dummy.EmailBackend',
     },
 }
 
@@ -161,7 +184,12 @@ REST_FRAMEWORK = {
         'rest_framework.renderers.JSONRenderer',
         'rest_framework.renderers.BrowsableAPIRenderer',
     ],
-    'UNAUTHENTICATED_USER': None,
+    # Every uncached route costs OpenRouteService quota, so route planning
+    # (API and map page) is rate-limited per client and overall.
+    'DEFAULT_THROTTLE_RATES': {
+        'route': os.environ.get('ROUTE_RATE_PER_CLIENT') or '60/hour',
+        'route_global': os.environ.get('ROUTE_RATE_GLOBAL') or '1000/day',
+    },
 }
 
 # Send the origin (not the full URL) on cross-site requests such as map tiles;
@@ -170,3 +198,31 @@ SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
 # Matches the initial migration (BigAutoField) on every Django version.
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# --- Production (DEBUG off): HTTPS behind Render's proxy ---
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # Render's health check comes over plain HTTP from inside its network.
+    SECURE_REDIRECT_EXEMPT = [r'^healthz/$']
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+    'root': {'handlers': ['console'], 'level': 'WARNING'},
+    'loggers': {
+        'routing': {'level': 'INFO'},
+        'django': {'level': os.environ.get('DJANGO_LOG_LEVEL') or 'INFO'},
+    },
+}
+
+SILENCED_SYSTEM_CHECKS = [
+    'mail.E001',      # the app sends no email, so there is no real mail backend
+    'security.W021',  # HSTS preload can't apply to a *.onrender.com subdomain
+]
