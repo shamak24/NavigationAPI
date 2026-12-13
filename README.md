@@ -178,7 +178,7 @@ routing/
   ors.py                     OpenRouteService client (geocoding and directions, cached)
   services.py                plan_trip(): shared by the API, map page and CLI
   views.py, serializers.py   REST endpoint and map page
-  templates/routing/map.html Leaflet + OpenStreetMap page
+  templates/routing/map.html Leaflet map page (Esri street tiles, no API key)
   management/commands/       load_stations, plan_route
   tests/                     Optimizer (incl. brute-force check), planner, ORS client, API
 data/                        Fuel price CSV, Census Gazetteer files, geocode overrides

@@ -104,10 +104,23 @@
 <script>
   const trip = JSON.parse(document.getElementById("trip").textContent);
   const map = L.map("map", { zoomControl: true }).setView([39.5, -98.35], 4);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 18,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  }).addTo(map);
+  // Esri World Street Map: free, no API key. OpenStreetMap's own tile servers
+  // can answer "Access blocked" (tile usage policy) and CARTO now needs a key,
+  // so OSM is only a fallback if Esri tiles fail to load.
+  const esri = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 19, attribution: "Tiles &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors" }
+  ).addTo(map);
+  let tileErrors = 0;
+  esri.on("tileerror", () => {
+    if (++tileErrors !== 5) return;
+    map.removeLayer(esri);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      referrerPolicy: "strict-origin-when-cross-origin",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(map);
+  });
 
   if (trip) {
     const line = trip.route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);

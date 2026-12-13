@@ -163,3 +163,10 @@ REST_FRAMEWORK = {
     ],
     'UNAUTHENTICATED_USER': None,
 }
+
+# Send the origin (not the full URL) on cross-site requests such as map tiles;
+# tile providers expect a Referer. Django's default, "same-origin", sends none.
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
+# Matches the initial migration (BigAutoField) on every Django version.
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
